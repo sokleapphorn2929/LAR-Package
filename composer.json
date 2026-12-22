@@ -1,0 +1,40 @@
+{
+    "name": "lar-package/auth-kit",
+    "description": "Install-and-done Laravel login and registration kit with TOTP two-factor authentication and passkeys.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "laravel",
+        "authentication",
+        "two-factor",
+        "totp",
+        "passkeys",
+        "webauthn",
+        "fortify"
+    ],
+    "require": {
+        "php": "^8.2",
+        "laravel/framework": "^12.0|^13.0",
+        "laravel/fortify": "^1.45"
+    },
+    "autoload": {
+        "psr-4": {
+            "LarPackage\\AuthKit\\": "src/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "LarPackage\\AuthKit\\AuthKitServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true
+    }
+}

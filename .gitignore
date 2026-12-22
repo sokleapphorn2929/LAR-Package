@@ -1,0 +1,7 @@
+/vendor/
+/composer.lock
+/testapp/
+/_tmp/
+/_php/
+/_envcheck.txt
+/.phpunit.cache/
