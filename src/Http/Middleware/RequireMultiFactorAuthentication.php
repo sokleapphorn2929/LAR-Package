@@ -18,18 +18,38 @@ class RequireMultiFactorAuthentication
     {
         $user = $request->user();
 
-        if ($user !== null && ! AuthKit::hasTwoFactor($user) && ! AuthKit::hasPasskeys($user)) {
+        if ($user === null) {
             if ($request->expectsJson()) {
                 return response()->json([
-                    'message' => 'Multi-factor authentication is required for this action.',
-                ], 403);
+                    'message' => 'Unauthenticated.',
+                ], 401);
             }
 
-            return redirect()
-                ->route($redirectRoute ?: 'auth-kit.account')
-                ->with('error', 'Add an authenticator app or a passkey to your account before continuing.');
+            return redirect()->guest(AuthKit::route('login') ?? '/login');
         }
 
-        return $next($request);
+        $verifiedAt = $request->hasSession()
+            ? (int) $request->session()->get('auth_kit.mfa_verified_at', 0)
+            : 0;
+        $ttl = max(1, (int) config('auth-kit.mfa.session_ttl', 43200));
+
+        if ($verifiedAt > 0 && (time() - $verifiedAt) <= $ttl) {
+            return $next($request);
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => 'Multi-factor authentication is required for this action.',
+            ], 403);
+        }
+
+        $message = AuthKit::hasTwoFactor($user) || AuthKit::hasPasskeys($user)
+            ? 'Verify this sign-in with your passkey or authenticator app (sign out and sign in again if needed) before continuing.'
+            : 'Add an authenticator app or a passkey to your account before continuing.';
+
+        return redirect()
+            ->route($redirectRoute ?: 'auth-kit.account')
+            ->with('error', $message);
+
     }
 }

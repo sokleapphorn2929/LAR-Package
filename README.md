@@ -114,7 +114,7 @@ The page is also reachable as `/auth-kit/account` and shows recovery codes again
 
 - Strong password policy through Laravel's `Password` rule: minimum length 12, mixed case, numbers, symbols, and a Have I Been Pwned **uncompromised** check (configurable; fails open if the HIBP API is unreachable).
 - Email addresses are normalised to lowercase and must be unique.
-- Rate limiters on login (5/min), the 2FA challenge (5/min), passkey endpoints (10/min) and password confirmation (6/min), keyed by account + IP or session.
+- Rate limiters on login (5/min, case-insensitive email + IP), the 2FA challenge (5/min), passkey endpoints (10/min, keyed by user ID or IP rather than the attacker-supplied credential ID), password confirmation (6/min), registration (5/min per IP) and password-reset link requests (5/min per IP).
 - Fortify's TOTP provider already tracks the last accepted time step, so a code cannot be replayed.
 - Recovery codes are single-use and stored encrypted by Fortify; once used, a code is replaced.
 - TOTP secrets and recovery codes are encrypted at rest (Fortify).
@@ -126,7 +126,7 @@ The page is also reachable as `/auth-kit/account` and shows recovery codes again
 - Login/register/2FA use Fortify's session regeneration; logout invalidates the session.
 - Email notification (configurable) when 2FA is enabled/disabled, a passkey is added/removed, or the password is changed.
 - All forms use CSRF protection; passkey fetch requests send the CSRF token from the layout meta tag.
-- `auth-kit.mfa` middleware alias to require 2FA or a passkey on your own routes.
+- `auth-kit.mfa` middleware alias to require that **the current session** verified an authenticator code or a passkey. It does not accept a password-only session just because the account happens to have a passkey registered.
 
 ### Enforcing MFA on app routes
 
@@ -136,7 +136,7 @@ Route::middleware(['auth', 'auth-kit.mfa'])->group(function () {
 });
 ```
 
-Users without an authenticator app or passkey are redirected to the account security page.
+The middleware marks the session after a successful TOTP/recovery-code login, a passkey login or passkey re-confirmation, confirming a TOTP setup, or registering a passkey. Remember-me sessions, and password-only sign-ins of users who have a passkey but no TOTP enabled, do not carry that mark: they are redirected to the account security page with a message to sign out and sign in again using their second factor.
 
 ## Configuration
 
@@ -152,6 +152,8 @@ Users without an authenticator app or passkey are redirected to the account secu
 | `password.mixed_case` / `numbers` / `symbols` | `true` | Required character classes |
 | `password.uncompromised` | `true` | Check HIBP (needs outbound HTTPS) |
 | `rate_limits.login` / `two_factor` / `passkeys` / `confirm_password` | `5` / `5` / `10` / `6` | Attempts per minute |
+| `rate_limits.registration` / `password_reset` | `5` / `5` | Attempts per minute per IP for Fortify's unthrottled register and forgot-password routes |
+| `mfa.session_ttl` | `43200` | Seconds a verified MFA session stays valid for `auth-kit.mfa` |
 | `passkeys.autofill` | `false` | Enable the browser passkey autofill dropdown on the email field |
 | `notifications.security_changes` | `true` | Email the user when security settings change |
 
@@ -250,7 +252,7 @@ No npm build step is needed in the host project. The browser-side passkey code i
 
 During development a throwaway Laravel 12 app in `testapp/` (not part of the Composer package distribution) was used to verify installation and every flow:
 
-- `testapp/tests/Feature/AuthKitTest.php`: 14 tests / 114 assertions covering pages, registration, password policy, login, rate limiting, password reset, 2FA enable/confirm/login, recovery codes, passkey options and removal, account guards.
+- `testapp/tests/Feature/AuthKitTest.php`: 22 tests / 165 assertions covering pages, registration, password policy, login, rate limiting (login, registration, reset request, passkey), password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
 - `testapp/tests/e2e/auth-kit.cjs`: headless Chrome + CDP virtual authenticator: register → confirm password → register passkey → enable/confirm authenticator app → passkey sign-in → password + TOTP sign-in → recovery-code sign-in.
 
 See `testapp/README.md` in the development workspace for how to run the demo and the tests.
@@ -260,6 +262,9 @@ See `testapp/README.md` in the development workspace for how to run the demo and
 - Passkeys are a passwordless primary factor. When enabled, a passkey sign-in does not also ask for a TOTP code (a passkey is already possession + user verification). If you need TOTP on top of passkeys for specific roles, that is an application-level policy.
 - Authenticator-app codes can still be phished; passkeys are the phishing-resistant option. Offer both and keep recovery codes safe.
 - Email-based account recovery is not included; a user who loses both their authenticator and all passkeys uses a recovery code. Plan an administrator reset process if needed.
+- **Remember-me reduces the value of 2FA on a stolen cookie.** Fortify's "remember" cookie re-authenticates a new session without the 2FA challenge. Sessions protected by `auth-kit.mfa` still have to re-verify, but other authenticated pages do not. For high-security deployments, remove the remember-me checkbox from your published login view and consider overriding Fortify's login/remember behaviour; the package does not force this.
+- A password reset rotates the remember token but does not terminate other already-authenticated sessions. If you need immediate global logout, purge server-side sessions for that user on password reset (session driver dependent) or use a "logout other devices" feature.
+- Registration returns a validation error when an email already exists, which allows account enumeration. This mirrors standard Laravel validation; replace it with a generic response if enumeration is a concern for your threat model.
 - The bundled JavaScript is the official `@laravel/passkeys` client (MIT) with `@simplewebauthn/browser` (MIT); see `THIRD_PARTY_NOTICES.md`.
 
 ## License

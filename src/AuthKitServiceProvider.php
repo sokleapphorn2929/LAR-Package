@@ -9,19 +9,24 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Laravel\Fortify\Contracts\CreatesNewUsers;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
 use Laravel\Fortify\Events\PasswordUpdatedViaController;
 use Laravel\Fortify\Events\TwoFactorAuthenticationDisabled;
 use Laravel\Fortify\Events\TwoFactorAuthenticationEnabled;
+use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
+use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
 use Laravel\Fortify\Fortify;
-use Laravel\Fortify\LoginRateLimiter;
 use Laravel\Passkeys\Events\PasskeyDeleted;
 use Laravel\Passkeys\Events\PasskeyRegistered;
+use Laravel\Passkeys\Events\PasskeyVerified;
 use LarPackage\AuthKit\Actions\CreateNewUser;
 use LarPackage\AuthKit\Actions\ResetUserPassword;
 use LarPackage\AuthKit\Console\InstallCommand;
+use LarPackage\AuthKit\Http\Middleware\RateLimitAuthEndpoints;
 use LarPackage\AuthKit\Http\Middleware\RequireMultiFactorAuthentication;
+use LarPackage\AuthKit\Listeners\MarkSessionAsMultiFactorVerified;
 use LarPackage\AuthKit\Listeners\NotifyUserOfSecurityChange;
 
 class AuthKitServiceProvider extends ServiceProvider
@@ -91,6 +96,7 @@ class AuthKitServiceProvider extends ServiceProvider
         $this->registerRateLimiters();
         $this->registerEventListeners();
         $this->registerMiddleware();
+        $this->registerAdditionalWebMiddleware();
 
         View::composer('auth-kit::*', function ($view) {
             $view->with('authKitLayout', config('auth-kit.layout', 'auth-kit::layout'));
@@ -162,8 +168,10 @@ class AuthKitServiceProvider extends ServiceProvider
     protected function registerRateLimiters(): void
     {
         RateLimiter::for('auth-kit-login', function (Request $request) {
+            $username = Str::lower(trim((string) $request->input(Fortify::username(), '')));
+
             return Limit::perMinute($this->limit('login'))
-                ->by(app(LoginRateLimiter::class)->throttleKeyFor($request));
+                ->by($username.'|'.$request->ip());
         });
 
         RateLimiter::for('auth-kit-two-factor', function (Request $request) {
@@ -172,10 +180,13 @@ class AuthKitServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('auth-kit-passkeys', function (Request $request) {
-            $credentialId = $request->input('credential.id');
+            // Never key by the credential id from the request: it is
+            // attacker-controlled and could be varied to bypass the limit.
+            // Guests are limited by IP because a session id can be reset.
+            $identity = $request->user()?->getAuthIdentifier() ?? 'guest';
 
             return Limit::perMinute($this->limit('passkeys'))
-                ->by(($credentialId ?: $request->session()->getId()).'|'.$request->ip());
+                ->by($identity.'|'.$request->ip());
         });
 
         RateLimiter::for('auth-kit-confirm-password', function (Request $request) {
@@ -196,6 +207,13 @@ class AuthKitServiceProvider extends ServiceProvider
             PasskeyRegistered::class,
             PasskeyDeleted::class,
         ], NotifyUserOfSecurityChange::class);
+
+        Event::listen([
+            ValidTwoFactorAuthenticationCodeProvided::class,
+            TwoFactorAuthenticationConfirmed::class,
+            PasskeyVerified::class,
+            PasskeyRegistered::class,
+        ], MarkSessionAsMultiFactorVerified::class);
     }
 
     /**
@@ -204,6 +222,23 @@ class AuthKitServiceProvider extends ServiceProvider
     protected function registerMiddleware(): void
     {
         $this->app['router']->aliasMiddleware('auth-kit.mfa', RequireMultiFactorAuthentication::class);
+    }
+
+    /**
+     * Rate limit Fortify's registration and password-reset-link routes.
+     */
+    protected function registerAdditionalWebMiddleware(): void
+    {
+        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+
+        if (method_exists($kernel, 'appendMiddlewareToGroup')
+            && isset($kernel->getMiddlewareGroups()['web'])) {
+            $kernel->appendMiddlewareToGroup('web', RateLimitAuthEndpoints::class);
+
+            return;
+        }
+
+        $this->app['router']->pushMiddlewareToGroup('web', RateLimitAuthEndpoints::class);
     }
 
     /**
