@@ -2,6 +2,26 @@ import { Passkeys } from './vendor/laravel-passkeys/index.js';
 
 const byAttr = (name, root = document) => root.querySelector(`[${name}]`);
 
+function safeNavigate(url) {
+    if (typeof url !== 'string' || url === '') {
+        return false;
+    }
+
+    try {
+        const target = new URL(url, window.location.origin);
+
+        if (target.origin !== window.location.origin) {
+            return false;
+        }
+
+        window.location.assign(target.toString());
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function passkeyErrorMessage(error) {
     if (!error) {
         return 'Something went wrong. Please try again.';
@@ -61,8 +81,7 @@ function setBusy(button, busy, busyLabel) {
 }
 
 function handlePasskeyError(error, errorElement, confirmUrl = null) {
-    if (error && error.name === 'UnexpectedResponseError' && error.redirected) {
-        window.location.assign(error.url);
+    if (error && error.name === 'UnexpectedResponseError' && error.redirected && safeNavigate(error.url)) {
         return;
     }
 
@@ -109,8 +128,7 @@ function initPasskeyLogin() {
             try {
                 const response = await Passkeys.verify({ remember, routes });
 
-                if (response && response.redirect) {
-                    window.location.assign(response.redirect);
+                if (response && response.redirect && safeNavigate(response.redirect)) {
                     return;
                 }
 
@@ -127,7 +145,7 @@ function initPasskeyLogin() {
         Passkeys.autofill({ remember, routes })
             .then((response) => {
                 if (response && response.redirect) {
-                    window.location.assign(response.redirect);
+                    safeNavigate(response.redirect);
                 }
             })
             .catch((error) => {
@@ -220,8 +238,7 @@ function initPasskeyConfirmation() {
                 },
             });
 
-            if (response && response.redirect) {
-                window.location.assign(response.redirect);
+            if (response && response.redirect && safeNavigate(response.redirect)) {
                 return;
             }
 

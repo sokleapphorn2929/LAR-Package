@@ -78,6 +78,22 @@ return [
         'two_factor' => 5,
         'passkeys' => 10,
         'confirm_password' => 6,
+        'registration' => 5,
+        'password_reset' => 5,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Multi-factor session lifetime
+    |--------------------------------------------------------------------------
+    |
+    | The "auth-kit.mfa" middleware requires the current session to have
+    | verified a passkey or an authenticator-app code within this many
+    | seconds. Remember-me and password-only sessions must re-verify.
+    |
+    */
+    'mfa' => [
+        'session_ttl' => 43200,
     ],
 
     /*
