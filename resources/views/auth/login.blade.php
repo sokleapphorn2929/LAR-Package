@@ -7,7 +7,7 @@
         @include('auth-kit::partials.brand')
 
         <h1 class="authkit-title">Sign in</h1>
-        <p class="authkit-subtitle">Use a passkey, or sign in with your email and password.</p>
+        <p class="authkit-subtitle">Use a passkey, or sign in with your email and password. We may email you a 6-digit code to finish signing in.</p>
 
         @include('auth-kit::partials.alerts')
 

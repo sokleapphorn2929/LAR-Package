@@ -18,16 +18,21 @@ class UserModelPatcher
     ];
 
     /**
-     * Interface required on the authenticatable model for passkeys.
+     * Interfaces required on the authenticatable model.
+     *
+     * @var list<class-string>
      */
-    public const REQUIRED_INTERFACE = 'Laravel\\Fortify\\Contracts\\PasskeyUser';
+    public const REQUIRED_INTERFACES = [
+        'Laravel\\Fortify\\Contracts\\PasskeyUser',
+        'Illuminate\\Contracts\\Auth\\MustVerifyEmail',
+    ];
 
     /**
      * Add the Fortify traits and interface to the configured user model.
      *
      * @return array{status: 'noop'|'patched'|'failed', file: string|null, backup: string|null, message: string}
      */
-    public function patch(string $modelClass): array
+    public function patch(string $modelClass, bool $includeEmailVerification = true): array
     {
         if (! class_exists($modelClass)) {
             return $this->result('failed', message: "User model [{$modelClass}] could not be loaded.");
@@ -43,14 +48,23 @@ class UserModelPatcher
         $implemented = class_implements($modelClass) ?: [];
         $traits = class_uses_recursive($modelClass);
 
-        $missingInterface = ! in_array(self::REQUIRED_INTERFACE, $implemented, true);
+        $requiredInterfaces = array_values(array_filter(
+            self::REQUIRED_INTERFACES,
+            fn (string $interface): bool => $includeEmailVerification
+                || $interface !== 'Illuminate\\Contracts\\Auth\\MustVerifyEmail',
+        ));
+
+        $missingInterfaces = array_values(array_filter(
+            $requiredInterfaces,
+            fn (string $interface): bool => ! in_array($interface, $implemented, true),
+        ));
         $missingTraits = array_values(array_filter(
             self::REQUIRED_TRAITS,
             fn (string $trait): bool => ! in_array($trait, $traits, true),
         ));
 
-        if (! $missingInterface && $missingTraits === []) {
-            return $this->result('noop', $file, message: "{$modelClass} already has the required Fortify traits and interface.");
+        if ($missingInterfaces === [] && $missingTraits === []) {
+            return $this->result('noop', $file, message: "{$modelClass} already has the required traits and interfaces.");
         }
 
         $source = file_get_contents($file);
@@ -64,8 +78,8 @@ class UserModelPatcher
 
         $requiredImports = [];
 
-        if ($missingInterface) {
-            $requiredImports[] = self::REQUIRED_INTERFACE;
+        foreach ($missingInterfaces as $interface) {
+            $requiredImports[] = $interface;
         }
 
         foreach ($missingTraits as $trait) {
@@ -88,22 +102,31 @@ class UserModelPatcher
             $source = $this->insertImports($source, $imports);
         }
 
-        if ($missingInterface) {
+        if ($missingInterfaces !== []) {
+            $shortInterfaces = array_map('class_basename', $missingInterfaces);
             $count = 0;
 
             $source = preg_replace_callback(
                 '/(class\s+'.preg_quote($shortName, '/').'\b)([^{]*?)(\{)/',
-                function (array $matches) {
-                    if (str_contains($matches[2], 'PasskeyUser')) {
+                function (array $matches) use ($shortInterfaces) {
+                    $tail = $matches[2];
+                    $toAdd = array_values(array_filter(
+                        $shortInterfaces,
+                        fn (string $interface): bool => ! preg_match(
+                            '/\b'.preg_quote($interface, '/').'\b/',
+                            $tail
+                        ),
+                    ));
+
+                    if ($toAdd === []) {
                         return $matches[0];
                     }
 
-                    $tail = $matches[2];
                     $trimmed = rtrim($tail);
                     $trailing = substr($tail, strlen($trimmed));
                     $separator = preg_match('/\bimplements\b/', $trimmed) ? ', ' : ' implements ';
 
-                    return $matches[1].$trimmed.$separator.'PasskeyUser'.$trailing.$matches[3];
+                    return $matches[1].$trimmed.$separator.implode(', ', $toAdd).$trailing.$matches[3];
                 },
                 $source,
                 1,
@@ -134,7 +157,7 @@ class UserModelPatcher
             return $this->result('failed', $file, $backup, "Unable to write [{$file}].");
         }
 
-        return $this->result('patched', $file, $backup, "Updated {$modelClass} with the Fortify 2FA and passkey traits.");
+        return $this->result('patched', $file, $backup, "Updated {$modelClass} with the required authentication traits and interfaces.");
     }
 
     /**

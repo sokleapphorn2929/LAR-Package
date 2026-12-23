@@ -7,6 +7,7 @@
         'passkey-registered' => 'Passkey registered.',
         'passkey-deleted' => 'Passkey removed.',
         'verification-link-sent' => 'A new verification link has been sent to your email address.',
+        'email-code-sent' => 'A new sign-in code has been sent to your email address.',
     ];
 @endphp
 

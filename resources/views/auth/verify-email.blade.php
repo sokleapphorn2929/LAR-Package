@@ -7,7 +7,11 @@
         @include('auth-kit::partials.brand')
 
         <h1 class="authkit-title">Verify your email</h1>
-        <p class="authkit-subtitle">Before continuing, please confirm your email address using the link we just sent you.</p>
+        <p class="authkit-subtitle">
+            We sent a verification link to
+            <strong>{{ request()->user()->email ?? 'your email address' }}</strong>.
+            Click the link in that email to confirm your address.
+        </p>
 
         @include('auth-kit::partials.alerts')
 

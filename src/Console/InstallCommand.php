@@ -4,6 +4,7 @@ namespace LarPackage\AuthKit\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
+use Laravel\Fortify\Features;
 use LarPackage\AuthKit\Support\AuthKit;
 use LarPackage\AuthKit\Support\UserModelPatcher;
 
@@ -42,7 +43,7 @@ class InstallCommand extends Command
             target: config_path('fortify.php'),
             label: 'Fortify configuration',
             force: $force,
-            hint: 'Merge the features, limiters and passkeys sections from the package stubs/fortify.php file.',
+            hint: 'Merge the features (including emailVerification), limiters and passkeys sections from the package stubs/fortify.php file.',
         );
 
         $this->installConfig(
@@ -130,7 +131,13 @@ class InstallCommand extends Command
     protected function patchUserModel(): void
     {
         $model = AuthKit::userModel();
-        $result = (new UserModelPatcher)->patch($model);
+        $emailVerification = in_array(
+            Features::emailVerification(),
+            config('fortify.features', []),
+            true
+        );
+
+        $result = (new UserModelPatcher)->patch($model, $emailVerification);
 
         if ($result['status'] === 'patched') {
             $this->components->task("Updated {$model}");
@@ -140,17 +147,18 @@ class InstallCommand extends Command
         }
 
         if ($result['status'] === 'noop') {
-            $this->components->task("{$model} already has the required traits and interface");
+            $this->components->task("{$model} already has the required traits and interfaces");
 
             return;
         }
 
         $this->components->warn($result['message']);
         $this->line('  Add the following manually to '.$model.':');
+        $this->line('    use Illuminate\Contracts\Auth\MustVerifyEmail;');
         $this->line('    use Laravel\Fortify\Contracts\PasskeyUser;');
         $this->line('    use Laravel\Fortify\PasskeyAuthenticatable;');
         $this->line('    use Laravel\Fortify\TwoFactorAuthenticatable;');
-        $this->line('    class User extends Authenticatable implements PasskeyUser');
+        $this->line('    class User extends Authenticatable implements PasskeyUser, MustVerifyEmail');
         $this->line('    {');
         $this->line('        use TwoFactorAuthenticatable, PasskeyAuthenticatable;');
         $this->line('    }');
@@ -193,6 +201,7 @@ class InstallCommand extends Command
         $account = parse_url(AuthKit::route('auth-kit.account') ?? '/auth-kit/account', PHP_URL_PATH);
 
         $this->line("  Login: {$login}   Register: {$register}   Security: {$account}");
+        $this->line('  Email verification links and sign-in codes use your Laravel mailer (configure MAIL_* for production).');
         $this->line('  Passkeys need APP_URL set to your real origin (HTTPS outside localhost).');
         $this->line('  If configuration is cached, run <fg=yellow>php artisan config:clear</>.');
     }
