@@ -89,7 +89,14 @@ APP_URL=https://your-app.example.com
 
 Passkey registration and sign-in are tied to this origin. In production it must be the real `https://` address. For local development `http://localhost:8000` works.
 
-### 4. Open the app
+### 4. Configure email
+
+Email verification links, email sign-in codes, password-reset links and security-change notifications are sent through Laravel's mailer.
+
+- **Production:** configure your SMTP or API mailer with `MAIL_*` values and `MAIL_FROM_ADDRESS` (see [Email configuration](#email-configuration)).
+- **Local testing:** `MAIL_MAILER=log` writes each email to `storage/logs/laravel.log` — no email server is needed.
+
+### 5. Open the app
 
 | Page | Path |
 | --- | --- |
@@ -118,6 +125,157 @@ After signing in, users land on the account security page (`fortify.home` is set
 The email code is sent automatically after a successful password check when Fortify's `emailVerification` feature is enabled and the account's email address is verified. It is 6 digits, valid for 10 minutes, single-use, hashed in the cache, limited to 5 wrong attempts, and resendable once per 60 seconds. Unverified accounts do not receive email codes; they must verify their email first.
 
 The page is also reachable as `/auth-kit/account` and shows recovery codes again only after password confirmation.
+
+## Email configuration
+
+Email features depend on two settings being correct:
+
+1. **`APP_URL`** — verification links are generated from it. Locally use `http://localhost:8000`; in production use your real `https://` origin.
+2. **`MAIL_*`** — a real mailer in production; the `log` mailer is fine for local development.
+
+### Production SMTP example
+
+Update `.env` with the details from your mail provider:
+
+```dotenv
+APP_URL=https://your-domain.com
+
+MAIL_MAILER=smtp
+MAIL_SCHEME=null
+MAIL_HOST=smtp.your-domain.com
+MAIL_PORT=587
+MAIL_USERNAME=your-smtp-username
+MAIL_PASSWORD=your-smtp-password
+MAIL_FROM_ADDRESS="no-reply@your-domain.com"
+MAIL_FROM_NAME="${APP_NAME}"
+```
+
+- Laravel 12 uses `MAIL_SCHEME` instead of the older `MAIL_ENCRYPTION`. Leave `MAIL_SCHEME=null` (or `smtp`) for port `587` (STARTTLS); use `smtps` with port `465`.
+- `MAIL_FROM_ADDRESS` should be an address on a domain you own and have verified with your provider.
+- Configure SPF, DKIM and DMARC records for the sending domain to improve deliverability.
+- For Amazon SES, Mailgun, Postmark or Resend, install Laravel's driver package and set `MAIL_MAILER` to `ses`, `mailgun`, `postmark` or `resend`. See the [Laravel mail documentation](https://laravel.com/docs/mail).
+- After changing `.env`, run `php artisan config:clear` (or rebuild with `php artisan config:cache`).
+
+### Gmail example (testing only)
+
+```dotenv
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=you@gmail.com
+MAIL_PASSWORD=your-16-character-app-password
+MAIL_SCHEME=null
+MAIL_FROM_ADDRESS="you@gmail.com"
+MAIL_FROM_NAME="${APP_NAME}"
+```
+
+Gmail requires 2-Step Verification and an **App Password** (not your normal password). Gmail is fine for local/small tests; use a transactional provider in production.
+
+### Local development with the log mailer
+
+Keep the default:
+
+```dotenv
+MAIL_MAILER=log
+```
+
+No email is delivered. Laravel writes the complete message to `storage/logs/laravel.log`, which is the easiest way to test locally.
+
+**PowerShell — find the latest verification link:**
+
+```powershell
+Select-String -Path storage\logs\laravel.log -Pattern 'email/verify/' | Select-Object -Last 1
+```
+
+**PowerShell — find the latest 6-digit sign-in code:**
+
+```powershell
+Select-String -Path storage\logs\laravel.log -Pattern 'Enter this 6-digit code' -Context 0,3
+```
+
+**Bash:**
+
+```bash
+grep 'email/verify/' storage/logs/laravel.log | tail -n 1
+grep -A3 'Enter this 6-digit code' storage/logs/laravel.log | tail -n 5
+```
+
+Copy the full verification URL (including `?expires=...&signature=...`) into the same browser session where you registered. The log contains live verification links and codes — never share it and never use `MAIL_MAILER=log` in production (users would receive no emails).
+
+### Troubleshooting
+
+- Changed `.env` but nothing happened: run `php artisan config:clear` (or `php artisan config:cache`).
+- No log file: send a registration/reset request first; check that `storage/logs` is writable.
+- SMTP errors: check `storage/logs/laravel.log` and your provider's host, port, username and password. Gmail needs an App Password.
+- Verification link points to the wrong host: set `APP_URL` to the exact URL and port you use in the browser.
+- "Too many attempts" while testing: wait a minute, or run `php artisan cache:clear` in local development.
+
+## Local testing guide
+
+### 1. Create a test Laravel app
+
+```bash
+composer create-project laravel/laravel auth-test
+cd auth-test
+composer config repositories.auth-kit path ../LAR-Package
+composer require lar-package/auth-kit:@dev
+php artisan auth-kit:install
+php artisan migrate
+```
+
+Adjust the path if the package is somewhere else (for a Git install, use a `vcs` repository instead).
+
+### 2. Use the log mailer and the correct URL
+
+Set these in `auth-test/.env`:
+
+```dotenv
+APP_URL=http://localhost:8000
+MAIL_MAILER=log
+```
+
+Then run `php artisan config:clear`. The default Laravel 12 `CACHE_STORE=database` and `SESSION_DRIVER=database` are fine because `php artisan migrate` creates those tables.
+
+### 3. Start the app
+
+```bash
+php artisan serve --host=localhost --port=8000
+```
+
+### 4. Test registration and email verification
+
+1. Open http://localhost:8000/register and create an account.
+2. You are redirected to `/auth-kit/account`, which sends you to `/email/verify` because the email is not verified yet.
+3. Find the verification link in the log:
+
+   ```powershell
+   Select-String -Path storage\logs\laravel.log -Pattern 'email/verify/' | Select-Object -Last 1
+   ```
+
+4. Open that full URL in the **same browser** where you registered. Your email is now verified and the account page unlocks.
+
+### 5. Test the email sign-in code
+
+1. Sign out, then sign in at `/login` with your email and password.
+2. Because no authenticator app is enabled, you are redirected to `/auth-kit/email-code` and a 6-digit code is logged:
+
+   ```powershell
+   Select-String -Path storage\logs\laravel.log -Pattern 'Enter this 6-digit code' -Context 0,3
+   ```
+
+3. Enter the code to finish signing in. You land on `/auth-kit/account` with a verified MFA session.
+
+### 6. Test authenticator app and passkey
+
+1. On `/auth-kit/account`, click **Confirm password**, then:
+   - **Set up authenticator app** and confirm the 6-digit code, or
+   - **Add passkey** (needs `http://localhost:8000` or HTTPS; the browser will ask for fingerprint/face/PIN).
+2. Sign out and sign in again:
+   - **Sign in with a passkey** → no password and no email code.
+   - Email + password when an authenticator app is enabled → authenticator code, not email code.
+   - Email + password when only email code is available → 6-digit email code.
+
+Use the same host/port in the browser as `APP_URL`; otherwise passkey registration fails and verification links point to the wrong place.
 
 ## Security features included
 
@@ -270,13 +428,13 @@ No npm build step is needed in the host project. The browser-side passkey code i
 
 - `APP_URL` is your real HTTPS origin (and matches the domain users visit; `www` vs non-`www` matters).
 - Run `php artisan migrate` and `php artisan config:cache` (then clear caches after config edits).
-- Mail is configured and deliverable: verification links and email sign-in codes depend on it (security-change notifications do too).
+- Mail is configured and deliverable — see [Email configuration](#email-configuration). Verification links and email sign-in codes depend on it.
 - Add the `verified` middleware to your own application routes that require a confirmed email address.
 - Outbound HTTPS works if you keep the HIBP password check enabled.
 - HTTPS is enforced (passkeys will not appear over plain HTTP outside `localhost`).
 - Consider requiring `auth-kit.mfa` on sensitive routes.
 
-## Testing
+## Automated tests
 
 During development a throwaway Laravel 12 app (not part of the Composer package distribution) was used to verify installation and every flow. The feature suite passes **31 tests / 266 assertions**, covering pages, registration, email verification links, password policy, email-code login (cooldown, invalid codes, max attempts, single use, hashed storage, rate limiting), login/registration/reset/passkey rate limits, password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
 
