@@ -80,6 +80,7 @@ return [
         'confirm_password' => 6,
         'registration' => 5,
         'password_reset' => 5,
+        'email_otp' => 6,
     ],
 
     /*
@@ -88,12 +89,30 @@ return [
     |--------------------------------------------------------------------------
     |
     | The "auth-kit.mfa" middleware requires the current session to have
-    | verified a passkey or an authenticator-app code within this many
-    | seconds. Remember-me and password-only sessions must re-verify.
+    | verified a second factor (passkey, authenticator-app code, or email
+    | sign-in code) within this many seconds. Remember-me and password-only
+    | sessions must re-verify.
     |
     */
     'mfa' => [
         'session_ttl' => 43200,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Email sign-in code (email OTP)
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, a verified user without an authenticator app receives a
+    | 6-digit code by email after a successful password check. This is in
+    | addition to email address verification, which uses a signed link.
+    |
+    */
+    'email_otp' => [
+        'enabled' => true,
+        'expires_after' => 600,      // seconds a code is valid
+        'resend_cooldown' => 60,     // seconds between code emails
+        'max_attempts' => 5,         // wrong guesses before the code is destroyed
     ],
 
     /*

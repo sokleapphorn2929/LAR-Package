@@ -10,18 +10,25 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Actions\AttemptToAuthenticate;
+use Laravel\Fortify\Actions\CanonicalizeUsername;
+use Laravel\Fortify\Actions\EnsureLoginIsNotThrottled;
+use Laravel\Fortify\Actions\PrepareAuthenticatedSession;
 use Laravel\Fortify\Contracts\CreatesNewUsers;
+use Laravel\Fortify\Contracts\RedirectsIfTwoFactorAuthenticatable;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
 use Laravel\Fortify\Events\PasswordUpdatedViaController;
 use Laravel\Fortify\Events\TwoFactorAuthenticationDisabled;
 use Laravel\Fortify\Events\TwoFactorAuthenticationEnabled;
 use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
 use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
+use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
 use Laravel\Passkeys\Events\PasskeyDeleted;
 use Laravel\Passkeys\Events\PasskeyRegistered;
 use Laravel\Passkeys\Events\PasskeyVerified;
 use LarPackage\AuthKit\Actions\CreateNewUser;
+use LarPackage\AuthKit\Actions\EmailOtpChallenge;
 use LarPackage\AuthKit\Actions\ResetUserPassword;
 use LarPackage\AuthKit\Console\InstallCommand;
 use LarPackage\AuthKit\Http\Middleware\RateLimitAuthEndpoints;
@@ -97,6 +104,7 @@ class AuthKitServiceProvider extends ServiceProvider
         $this->registerEventListeners();
         $this->registerMiddleware();
         $this->registerAdditionalWebMiddleware();
+        $this->configureLoginPipeline();
 
         View::composer('auth-kit::*', function ($view) {
             $view->with('authKitLayout', config('auth-kit.layout', 'auth-kit::layout'));
@@ -193,6 +201,45 @@ class AuthKitServiceProvider extends ServiceProvider
             return Limit::perMinute($this->limit('confirm_password'))
                 ->by($request->user()?->getAuthIdentifier().'|'.$request->ip());
         });
+
+        RateLimiter::for('auth-kit-email-otp', function (Request $request) {
+            $challenge = $request->session()->get('auth_kit.email_otp');
+
+            $identity = is_array($challenge) && isset($challenge['user_id'])
+                ? $challenge['user_id']
+                : $request->ip();
+
+            return Limit::perMinute($this->limit('email_otp'))
+                ->by($identity.'|'.$request->ip());
+        });
+    }
+
+    /**
+     * Insert the email-code challenge into Fortify's login pipeline.
+     *
+     * Custom pipelines (config/fortify.php "pipelines.login", or
+     * Fortify::authenticateThrough) are left untouched.
+     */
+    protected function configureLoginPipeline(): void
+    {
+        if (! config('auth-kit.email_otp.enabled', true)) {
+            return;
+        }
+
+        if (config('fortify.pipelines.login') !== null) {
+            return;
+        }
+
+        config(['fortify.pipelines.login' => array_values(array_filter([
+            config('fortify.limiters.login') ? null : EnsureLoginIsNotThrottled::class,
+            config('fortify.lowercase_usernames') ? CanonicalizeUsername::class : null,
+            Features::enabled(Features::twoFactorAuthentication())
+                ? RedirectsIfTwoFactorAuthenticatable::class
+                : null,
+            EmailOtpChallenge::class,
+            AttemptToAuthenticate::class,
+            PrepareAuthenticatedSession::class,
+        ]))]);
     }
 
     /**

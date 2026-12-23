@@ -47,6 +47,16 @@ class AuthKit
         return Features::enabled(Features::resetPasswords());
     }
 
+    public static function emailVerificationEnabled(): bool
+    {
+        return Features::enabled(Features::emailVerification());
+    }
+
+    public static function emailOtpEnabled(): bool
+    {
+        return (bool) config('auth-kit.email_otp.enabled', true);
+    }
+
     public static function twoFactorEnabled(): bool
     {
         return Features::enabled(Features::twoFactorAuthentication());

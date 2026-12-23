@@ -1,13 +1,15 @@
 # Lar Package Auth Kit
 
-An install-and-done Laravel authentication package: login, registration, password reset, **authenticator app (TOTP) two-factor authentication**, and **passkeys (WebAuthn)**, with a bundled Blade UI, CSS and JavaScript.
+An install-and-done Laravel authentication package: login, registration, **email address verification**, password reset, **authenticator app (TOTP) two-factor authentication**, **email sign-in codes**, and **passkeys (WebAuthn)**, with a bundled Blade UI, CSS and JavaScript.
 
 The package is a thin UI and hardening layer over first-party Laravel packages:
 
 | Concern | Powered by |
 | --- | --- |
 | Login / register / password reset / sessions | [Laravel Fortify](https://laravel.com/docs/fortify) |
+| Email address verification | Fortify's `emailVerification` feature + signed links |
 | Authenticator app (TOTP, recovery codes) | Fortify + `pragmarx/google2fa` |
+| Email sign-in codes | this package (6-digit, hashed, expiring codes) |
 | Passkeys (WebAuthn) | [laravel/passkeys](https://github.com/laravel/passkeys-server) + Fortify's `passkeys` feature |
 | Browser WebAuthn client | bundled `@laravel/passkeys` 0.4.2 + `@simplewebauthn/browser` 13.0.0 |
 
@@ -16,6 +18,8 @@ The package is a thin UI and hardening layer over first-party Laravel packages:
 - PHP **8.2+**
 - Laravel **12** or **13**
 - Composer
+- A working Laravel mailer for verification links and sign-in codes (the demo uses `MAIL_MAILER=log`)
+- A cache store that persists across requests for email codes (Laravel's default `database` or `file` cache is fine; do not use `array` in production)
 - HTTPS in production (WebAuthn works on `http://localhost` for development)
 
 Tested with PHP 8.2.34, Laravel 12, Fortify 1.45.0 and `laravel/passkeys` 0.3.1.
@@ -60,10 +64,10 @@ php artisan migrate
 
 The installer:
 
-- publishes `config/fortify.php` (features, hardening options, rate limiters, passkey settings),
+- publishes `config/fortify.php` (features including `emailVerification`, hardening options, rate limiters, passkey settings),
 - publishes `config/auth-kit.php`,
 - copies the migration that adds the Fortify two-factor columns to `users` and creates the `passkeys` table,
-- adds `TwoFactorAuthenticatable`, `PasskeyAuthenticatable` and `PasskeyUser` to your user model (with a backup under `storage/auth-kit-backups`),
+- adds `TwoFactorAuthenticatable`, `PasskeyAuthenticatable`, `PasskeyUser` and `MustVerifyEmail` to your user model (with a backup under `storage/auth-kit-backups`),
 - checks `APP_KEY` and `APP_URL` and prints the URLs to open.
 
 Options:
@@ -90,23 +94,28 @@ Passkey registration and sign-in are tied to this origin. In production it must 
 | Page | Path |
 | --- | --- |
 | Register | `/register` |
+| Verify email address | `/email/verify` |
 | Sign in (passkey or password) | `/login` |
 | Two-factor challenge | `/two-factor-challenge` |
+| Email sign-in code (after password) | `/auth-kit/email-code` |
 | Account security (2FA + passkeys + recovery codes) | `/auth-kit/account` |
 | Password reset | `/forgot-password` |
 
-After signing in, users land on the account security page (`fortify.home` is set to `/auth-kit/account` by the published Fortify config). Change `home` in `config/fortify.php` to your own dashboard whenever you like.
+After signing in, users land on the account security page (`fortify.home` is set to `/auth-kit/account` by the published Fortify config). Change `home` in `config/fortify.php` to your own dashboard whenever you like. Until the email address is verified, the package's account routes redirect to `/email/verify`.
 
 ## What the user sees
 
-1. **Register** with name, email and a strong password.
-2. On the account page, confirm the password once (Fortify's `password.confirm` protection) before changing security settings.
+1. **Register** with name, email and a strong password. A verification email with a signed link is sent; the account page stays locked until the address is verified.
+2. After verifying, on the account page confirm the password once (Fortify's `password.confirm` protection) before changing security settings.
 3. **Set up authenticator app**: a QR code (plus a manual setup key) is shown; the user enters a 6-digit code to confirm; eight one-time recovery codes are displayed.
 4. **Add a passkey**: the browser (or password manager) creates a passkey protected by fingerprint, face or device PIN. Several passkeys can be registered and removed.
 5. **Sign in** with any of:
-   - a passkey (passwordless, phishing-resistant),
-   - email + password + authenticator code,
-   - email + password + a one-time recovery code.
+   - a passkey (passwordless, phishing-resistant; no email code),
+   - email + password + **authenticator code** (when an authenticator app is enabled),
+   - email + password + **6-digit email code** (for verified accounts without an authenticator app),
+   - email + password + a one-time recovery code (when an authenticator app is enabled).
+
+The email code is sent automatically after a successful password check when Fortify's `emailVerification` feature is enabled and the account's email address is verified. It is 6 digits, valid for 10 minutes, single-use, hashed in the cache, limited to 5 wrong attempts, and resendable once per 60 seconds. Unverified accounts do not receive email codes; they must verify their email first.
 
 The page is also reachable as `/auth-kit/account` and shows recovery codes again only after password confirmation.
 
@@ -114,7 +123,9 @@ The page is also reachable as `/auth-kit/account` and shows recovery codes again
 
 - Strong password policy through Laravel's `Password` rule: minimum length 12, mixed case, numbers, symbols, and a Have I Been Pwned **uncompromised** check (configurable; fails open if the HIBP API is unreachable).
 - Email addresses are normalised to lowercase and must be unique.
-- Rate limiters on login (5/min, case-insensitive email + IP), the 2FA challenge (5/min), passkey endpoints (10/min, keyed by user ID or IP rather than the attacker-supplied credential ID), password confirmation (6/min), registration (5/min per IP) and password-reset link requests (5/min per IP).
+- **Email verification** uses a signed, time-limited link. The package's account routes apply the `verified` middleware while Fortify's `emailVerification` feature is enabled.
+- **Email sign-in codes** are generated with `random_int`, stored as an HMAC hash (never plain text), expire after 10 minutes, are invalidated after 5 wrong attempts, use a 60-second send cooldown, and are protected by a per-user/IP rate limiter (6/min). Sending happens only after the password has been verified. A code is never accepted for an unverified email address, and an account with a confirmed authenticator app uses its TOTP challenge instead.
+- Rate limiters on login (5/min, case-insensitive email + IP), the 2FA challenge (5/min), passkey endpoints (10/min, keyed by user ID or IP rather than the attacker-supplied credential ID), password confirmation (6/min), email-code verification/resend (6/min), registration (5/min per IP) and password-reset link requests (5/min per IP).
 - Fortify's TOTP provider already tracks the last accepted time step, so a code cannot be replayed.
 - Recovery codes are single-use and stored encrypted by Fortify; once used, a code is replaced.
 - TOTP secrets and recovery codes are encrypted at rest (Fortify).
@@ -126,7 +137,7 @@ The page is also reachable as `/auth-kit/account` and shows recovery codes again
 - Login/register/2FA use Fortify's session regeneration; logout invalidates the session.
 - Email notification (configurable) when 2FA is enabled/disabled, a passkey is added/removed, or the password is changed.
 - All forms use CSRF protection; passkey fetch requests send the CSRF token from the layout meta tag.
-- `auth-kit.mfa` middleware alias to require that **the current session** verified an authenticator code or a passkey. It does not accept a password-only session just because the account happens to have a passkey registered.
+- `auth-kit.mfa` middleware alias to require that **the current session** verified a second factor: an authenticator code, passkey, or email sign-in code. It does not accept a password-only session just because the account happens to have a passkey registered.
 
 ### Enforcing MFA on app routes
 
@@ -136,7 +147,7 @@ Route::middleware(['auth', 'auth-kit.mfa'])->group(function () {
 });
 ```
 
-The middleware marks the session after a successful TOTP/recovery-code login, a passkey login or passkey re-confirmation, confirming a TOTP setup, or registering a passkey. Remember-me sessions, and password-only sign-ins of users who have a passkey but no TOTP enabled, do not carry that mark: they are redirected to the account security page with a message to sign out and sign in again using their second factor.
+The middleware marks the session after a successful TOTP/recovery-code login, a successful email-code login, a passkey login or passkey re-confirmation, confirming a TOTP setup, or registering a passkey. Remember-me sessions, and password-only sign-ins that did not complete a second factor, do not carry that mark: they are redirected to the account security page with a message to sign out and sign in again using their second factor.
 
 ## Configuration
 
@@ -153,11 +164,16 @@ The middleware marks the session after a successful TOTP/recovery-code login, a 
 | `password.uncompromised` | `true` | Check HIBP (needs outbound HTTPS) |
 | `rate_limits.login` / `two_factor` / `passkeys` / `confirm_password` | `5` / `5` / `10` / `6` | Attempts per minute |
 | `rate_limits.registration` / `password_reset` | `5` / `5` | Attempts per minute per IP for Fortify's unthrottled register and forgot-password routes |
+| `rate_limits.email_otp` | `6` | Attempts per minute for email-code verification and resend (per user/IP) |
 | `mfa.session_ttl` | `43200` | Seconds a verified MFA session stays valid for `auth-kit.mfa` |
+| `email_otp.enabled` | `true` | Require an emailed 6-digit code after password login when TOTP is not active (also requires Fortify's `emailVerification` feature and a verified email) |
+| `email_otp.expires_after` | `600` | Seconds an email code stays valid |
+| `email_otp.resend_cooldown` | `60` | Seconds between sending email codes |
+| `email_otp.max_attempts` | `5` | Wrong guesses before a code is destroyed |
 | `passkeys.autofill` | `false` | Enable the browser passkey autofill dropdown on the email field |
 | `notifications.security_changes` | `true` | Email the user when security settings change |
 
-`config/fortify.php` (published from `stubs/fortify.php`) enables registration, password reset, 2FA (with confirmation and password confirmation) and passkeys (with password confirmation), and wires rate limiters and passkey relying-party settings.
+`config/fortify.php` (published from `stubs/fortify.php`) enables registration, password reset, email verification, 2FA (with confirmation and password confirmation) and passkeys (with password confirmation), and wires rate limiters and passkey relying-party settings.
 
 ### Using an existing Fortify setup
 
@@ -167,6 +183,7 @@ If your app already publishes `config/fortify.php`, the installer leaves it alon
 'features' => [
     Features::registration(),
     Features::resetPasswords(),
+    Features::emailVerification(),
     Features::twoFactorAuthentication([
         'confirm' => true,
         'confirmPassword' => true,
@@ -185,6 +202,12 @@ If your app already publishes `config/fortify.php`, the installer leaves it alon
 ```
 
 The package's provider supplies security defaults when Fortify's options are absent, binds hardened registration/password-reset actions when the app has not bound its own, and defines its named rate limiters.
+
+The email-code step is inserted into Fortify's login pipeline automatically when `email_otp.enabled` is true and no custom `pipelines.login` array is configured. If you use a custom login pipeline or `Fortify::authenticateThrough()`, add `LarPackage\AuthKit\Actions\EmailOtpChallenge::class` before `Laravel\Fortify\Actions\AttemptToAuthenticate::class`. If you use `Fortify::authenticateUsing()`, the email-code challenge is skipped because that callback owns credential validation.
+
+### Upgrading from an earlier version
+
+If `config/fortify.php` already exists, the installer will not overwrite it. Add `Features::emailVerification()` to its `features` array, then run `php artisan auth-kit:install` to add `MustVerifyEmail` to your user model (or add it manually). Set `email_otp.enabled` to `false` in `config/auth-kit.php` if you only want email verification and do not want email sign-in codes.
 
 ## Publishing / customising
 
@@ -207,12 +230,13 @@ If you prefer to patch it yourself instead of running the installer's automatic 
 namespace App\Models;
 
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\Contracts\PasskeyUser;
 use Laravel\Fortify\PasskeyAuthenticatable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 
-class User extends Authenticatable implements PasskeyUser
+class User extends Authenticatable implements PasskeyUser, MustVerifyEmail
 {
     use Notifiable, TwoFactorAuthenticatable, PasskeyAuthenticatable;
 }
@@ -228,13 +252,16 @@ and creates `passkeys` (name, credential id, credential JSON, last used at). If 
 
 ## Endpoints
 
-Fortify routes are standard (`/login`, `/register`, `/forgot-password`, `/reset-password/{token}`, `/two-factor-challenge`, `/user/confirm-password`, `/user/two-factor-*`, `/user/passkeys`). The package adds:
+Fortify routes are standard (`/login`, `/register`, `/email/verify`, `/email/verify/{id}/{hash}`, `/forgot-password`, `/reset-password/{token}`, `/two-factor-challenge`, `/user/confirm-password`, `/user/two-factor-*`, `/user/passkeys`). The package adds:
 
 | Method | Path | Name | Notes |
 | --- | --- | --- | --- |
 | GET | `/auth-kit/account` | `auth-kit.account` | Security overview (auth required) |
 | GET | `/auth-kit/account/confirm-password` | `auth-kit.account.confirm-password` | Leads through Fortify's password confirmation |
 | GET | `/auth-kit/account/recovery-codes` | `auth-kit.account.recovery-codes` | Recovery codes, behind `password.confirm` |
+| GET | `/auth-kit/email-code` | `auth-kit.email-code.challenge` | Email sign-in code form (guest, pending password login) |
+| POST | `/auth-kit/email-code` | `auth-kit.email-code.verify` | Verify the email code and sign in |
+| POST | `/auth-kit/email-code/resend` | `auth-kit.email-code.resend` | Send a new code (cooldown enforced) |
 | GET | `/auth-kit/assets/{path}` | `auth-kit.asset` | Bundled CSS/JS modules |
 
 No npm build step is needed in the host project. The browser-side passkey code is served from the package itself.
@@ -243,26 +270,25 @@ No npm build step is needed in the host project. The browser-side passkey code i
 
 - `APP_URL` is your real HTTPS origin (and matches the domain users visit; `www` vs non-`www` matters).
 - Run `php artisan migrate` and `php artisan config:cache` (then clear caches after config edits).
-- Mail is configured if you keep security-change notifications enabled.
+- Mail is configured and deliverable: verification links and email sign-in codes depend on it (security-change notifications do too).
+- Add the `verified` middleware to your own application routes that require a confirmed email address.
 - Outbound HTTPS works if you keep the HIBP password check enabled.
 - HTTPS is enforced (passkeys will not appear over plain HTTP outside `localhost`).
 - Consider requiring `auth-kit.mfa` on sensitive routes.
 
 ## Testing
 
-During development a throwaway Laravel 12 app in `testapp/` (not part of the Composer package distribution) was used to verify installation and every flow:
+During development a throwaway Laravel 12 app (not part of the Composer package distribution) was used to verify installation and every flow. The feature suite passes **31 tests / 266 assertions**, covering pages, registration, email verification links, password policy, email-code login (cooldown, invalid codes, max attempts, single use, hashed storage, rate limiting), login/registration/reset/passkey rate limits, password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
 
-- `testapp/tests/Feature/AuthKitTest.php`: 22 tests / 165 assertions covering pages, registration, password policy, login, rate limiting (login, registration, reset request, passkey), password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
-- `testapp/tests/e2e/auth-kit.cjs`: headless Chrome + CDP virtual authenticator: register → confirm password → register passkey → enable/confirm authenticator app → passkey sign-in → password + TOTP sign-in → recovery-code sign-in.
-
-See `testapp/README.md` in the development workspace for how to run the demo and the tests.
+The passkey and authenticator-app flows were also exercised end to end in headless Chrome with a virtual authenticator before the email features were added; the email flows are covered by the feature suite above.
 
 ## Notes and limits
 
 - Passkeys are a passwordless primary factor. When enabled, a passkey sign-in does not also ask for a TOTP code (a passkey is already possession + user verification). If you need TOTP on top of passkeys for specific roles, that is an application-level policy.
 - Authenticator-app codes can still be phished; passkeys are the phishing-resistant option. Offer both and keep recovery codes safe.
+- **Email sign-in codes are weaker than authenticator apps or passkeys:** anyone who controls the email inbox can use them. They are enabled by default because verified email is already required. Set `email_otp.enabled` to `false` if you want authenticator-app/passkey-only second factors.
 - Email-based account recovery is not included; a user who loses both their authenticator and all passkeys uses a recovery code. Plan an administrator reset process if needed.
-- **Remember-me reduces the value of 2FA on a stolen cookie.** Fortify's "remember" cookie re-authenticates a new session without the 2FA challenge. Sessions protected by `auth-kit.mfa` still have to re-verify, but other authenticated pages do not. For high-security deployments, remove the remember-me checkbox from your published login view and consider overriding Fortify's login/remember behaviour; the package does not force this.
+- **Remember-me reduces the value of 2FA (including email codes) on a stolen cookie.** Fortify's "remember" cookie re-authenticates a new session without the second-factor challenge. Sessions protected by `auth-kit.mfa` still have to re-verify, but other authenticated pages do not. For high-security deployments, remove the remember-me checkbox from your published login view and consider overriding Fortify's login/remember behaviour; the package does not force this.
 - A password reset rotates the remember token but does not terminate other already-authenticated sessions. If you need immediate global logout, purge server-side sessions for that user on password reset (session driver dependent) or use a "logout other devices" feature.
 - Registration returns a validation error when an email already exists, which allows account enumeration. This mirrors standard Laravel validation; replace it with a generic response if enumeration is a concern for your threat model.
 - The bundled JavaScript is the official `@laravel/passkeys` client (MIT) with `@simplewebauthn/browser` (MIT); see `THIRD_PARTY_NOTICES.md`.

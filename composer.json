@@ -1,11 +1,13 @@
 {
     "name": "lar-package/auth-kit",
-    "description": "Install-and-done Laravel login and registration kit with TOTP two-factor authentication and passkeys.",
+    "description": "Install-and-done Laravel authentication kit: login, registration, email verification, email sign-in codes, TOTP two-factor authentication, and passkeys.",
     "type": "library",
     "license": "MIT",
     "keywords": [
         "laravel",
         "authentication",
+        "email-verification",
+        "email-otp",
         "two-factor",
         "totp",
         "passkeys",

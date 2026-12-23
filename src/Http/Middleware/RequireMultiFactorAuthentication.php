@@ -43,8 +43,8 @@ class RequireMultiFactorAuthentication
             ], 403);
         }
 
-        $message = AuthKit::hasTwoFactor($user) || AuthKit::hasPasskeys($user)
-            ? 'Verify this sign-in with your passkey or authenticator app (sign out and sign in again if needed) before continuing.'
+        $message = AuthKit::hasTwoFactor($user) || AuthKit::hasPasskeys($user) || AuthKit::emailOtpEnabled()
+            ? 'Verify this sign-in with your passkey, authenticator app, or email sign-in code (sign out and sign in again if needed) before continuing.'
             : 'Add an authenticator app or a passkey to your account before continuing.';
 
         return redirect()
