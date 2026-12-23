@@ -15,6 +15,7 @@ class UserModelPatcher
     public const REQUIRED_TRAITS = [
         'Laravel\\Fortify\\TwoFactorAuthenticatable',
         'Laravel\\Fortify\\PasskeyAuthenticatable',
+        'LarPackage\\AuthKit\\Concerns\\QueuesAuthEmails',
     ];
 
     /**

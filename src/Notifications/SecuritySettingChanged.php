@@ -2,11 +2,15 @@
 
 namespace LarPackage\AuthKit\Notifications;
 
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class SecuritySettingChanged extends Notification
+class SecuritySettingChanged extends Notification implements ShouldQueue
 {
+    use Queueable;
+
     /**
      * Create a new notification instance.
      */
@@ -14,6 +18,8 @@ class SecuritySettingChanged extends Notification
         public string $setting,
         public string $action,
     ) {
+        $this->connection = config('auth-kit.email.queue.connection');
+        $this->queue = config('auth-kit.email.queue.queues.notifications', 'mail-notifications');
     }
 
     /**

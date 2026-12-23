@@ -8,6 +8,7 @@ use Laravel\Fortify\Events\TwoFactorAuthenticationEnabled;
 use Laravel\Passkeys\Events\PasskeyDeleted;
 use Laravel\Passkeys\Events\PasskeyRegistered;
 use LarPackage\AuthKit\Notifications\SecuritySettingChanged;
+use LarPackage\AuthKit\Support\AuthKit;
 
 class NotifyUserOfSecurityChange
 {
@@ -40,6 +41,14 @@ class NotifyUserOfSecurityChange
             return;
         }
 
-        rescue(fn () => $user->notify(new SecuritySettingChanged($change[0], $change[1])));
+        rescue(function () use ($user, $change) {
+            $notification = new SecuritySettingChanged($change[0], $change[1]);
+
+            if (AuthKit::emailQueueEnabled()) {
+                $user->notify($notification);
+            } else {
+                $user->notifyNow($notification);
+            }
+        });
     }
 }

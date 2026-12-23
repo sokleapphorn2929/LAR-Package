@@ -20,6 +20,7 @@ The package is a thin UI and hardening layer over first-party Laravel packages:
 - Composer
 - A working Laravel mailer for verification links and sign-in codes (the demo uses `MAIL_MAILER=log`)
 - A cache store that persists across requests for email codes (Laravel's default `database` or `file` cache is fine; do not use `array` in production)
+- A running queue worker if you enable queued email (`AUTH_KIT_EMAIL_QUEUE=true`)
 - HTTPS in production (WebAuthn works on `http://localhost` for development)
 
 Tested with PHP 8.2.34, Laravel 12, Fortify 1.45.0 and `laravel/passkeys` 0.3.1.
@@ -67,7 +68,7 @@ The installer:
 - publishes `config/fortify.php` (features including `emailVerification`, hardening options, rate limiters, passkey settings),
 - publishes `config/auth-kit.php`,
 - copies the migration that adds the Fortify two-factor columns to `users` and creates the `passkeys` table,
-- adds `TwoFactorAuthenticatable`, `PasskeyAuthenticatable`, `PasskeyUser` and `MustVerifyEmail` to your user model (with a backup under `storage/auth-kit-backups`),
+- adds `TwoFactorAuthenticatable`, `PasskeyAuthenticatable`, `QueuesAuthEmails`, `PasskeyUser` and `MustVerifyEmail` to your user model (with a backup under `storage/auth-kit-backups`),
 - checks `APP_KEY` and `APP_URL` and prints the URLs to open.
 
 Options:
@@ -95,6 +96,7 @@ Email verification links, email sign-in codes, password-reset links and security
 
 - **Production:** configure your SMTP or API mailer with `MAIL_*` values and `MAIL_FROM_ADDRESS` (see [Email configuration](#email-configuration)).
 - **Local testing:** `MAIL_MAILER=log` writes each email to `storage/logs/laravel.log` — no email server is needed.
+- **Queue (optional):** set `AUTH_KIT_EMAIL_QUEUE=true` to send emails through a queue worker (see [Queueing email](#queueing-email)).
 
 ### 5. Open the app
 
@@ -172,6 +174,35 @@ MAIL_FROM_NAME="${APP_NAME}"
 Gmail requires 2-Step Verification and an **App Password** (not your normal password). Gmail is fine for local/small tests; use a transactional provider in production.
 
 **No domain yet?** This Gmail setup needs no domain: set `MAIL_FROM_ADDRESS` to the same Gmail address. Because verification links use `APP_URL` (`http://localhost:8000`), open them on the same computer and browser where you registered — `localhost` does not exist on a phone or another machine. If Gmail App Passwords are unavailable (for example a managed Google Workspace account), use Mailtrap's sandbox SMTP or the `log` mailer for testing.
+
+### Queueing email
+
+By default, emails are sent synchronously during the request. To use Laravel's queue (recommended for production and high-traffic applications), add:
+
+```dotenv
+AUTH_KIT_EMAIL_QUEUE=true
+```
+
+Then keep a queue worker running:
+
+```bash
+php artisan queue:work --queue=mail-otp,mail-verification,mail-notifications
+```
+
+Queue names can be customised with `AUTH_KIT_EMAIL_QUEUE_OTP`, `AUTH_KIT_EMAIL_QUEUE_VERIFICATION` and `AUTH_KIT_EMAIL_QUEUE_NOTIFICATIONS`. Set `AUTH_KIT_EMAIL_QUEUE_CONNECTION` (for example `redis`) to choose a connection; when unset, Laravel's default queue connection is used. For local testing, `QUEUE_CONNECTION=database` is enough (Laravel's default `jobs` table is created by `php artisan migrate`).
+
+| Email | Default queue | Priority |
+| --- | --- | --- |
+| Sign-in code | `mail-otp` | High — user is waiting to sign in |
+| Verification link | `mail-verification` | Normal |
+| Password reset / security alerts | `mail-notifications` | Normal |
+
+- The sign-in code notification and password-reset notification are queued as encrypted jobs (`ShouldBeEncrypted`), so their codes/tokens are not stored in plain text in the queue payload. Verification links are generated when the job runs, not when it is queued.
+- Use a transactional provider (SES, Postmark, Resend, Mailgun) and Redis/SQS with Horizon or Supervisor in production rather than Gmail SMTP.
+- **A worker must be running.** If the worker stops, users will not receive sign-in codes or verification emails. Monitor failed jobs with `php artisan queue:failed`.
+- Sign-in codes expire after 10 minutes; keep the `mail-otp` queue fast and lightly loaded.
+- Set `AUTH_KIT_EMAIL_QUEUE=false` to return to synchronous sending.
+- After changing `.env`, run `php artisan config:clear`.
 
 ### Local development with the log mailer
 
@@ -279,6 +310,23 @@ php artisan serve --host=localhost --port=8000
 
 Use the same host/port in the browser as `APP_URL`; otherwise passkey registration fails and verification links point to the wrong place.
 
+### 7. Optional — test queue mode locally
+
+To test queued email with the database queue:
+
+```dotenv
+AUTH_KIT_EMAIL_QUEUE=true
+QUEUE_CONNECTION=database
+```
+
+Run `php artisan config:clear`, then start the worker in a second terminal while `php artisan serve` runs:
+
+```bash
+php artisan queue:work --queue=mail-otp,mail-verification,mail-notifications
+```
+
+Register and sign in again — the log file will only show emails after the worker processes the jobs. Set `AUTH_KIT_EMAIL_QUEUE=false` and run `php artisan config:clear` to return to synchronous sending.
+
 ## Security features included
 
 - Strong password policy through Laravel's `Password` rule: minimum length 12, mixed case, numbers, symbols, and a Have I Been Pwned **uncompromised** check (configurable; fails open if the HIBP API is unreachable).
@@ -330,6 +378,9 @@ The middleware marks the session after a successful TOTP/recovery-code login, a 
 | `email_otp.expires_after` | `600` | Seconds an email code stays valid |
 | `email_otp.resend_cooldown` | `60` | Seconds between sending email codes |
 | `email_otp.max_attempts` | `5` | Wrong guesses before a code is destroyed |
+| `email.queue.enabled` | `false` (`AUTH_KIT_EMAIL_QUEUE`) | Send verification/reset/security emails and sign-in codes through the queue |
+| `email.queue.connection` | `null` | Queue connection; `null` uses Laravel's default |
+| `email.queue.queues.email_otp` / `verification` / `notifications` | `mail-otp` / `mail-verification` / `mail-notifications` | Queue names |
 | `passkeys.autofill` | `false` | Enable the browser passkey autofill dropdown on the email field |
 | `notifications.security_changes` | `true` | Email the user when security settings change |
 
@@ -367,7 +418,7 @@ The email-code step is inserted into Fortify's login pipeline automatically when
 
 ### Upgrading from an earlier version
 
-If `config/fortify.php` already exists, the installer will not overwrite it. Add `Features::emailVerification()` to its `features` array, then run `php artisan auth-kit:install` to add `MustVerifyEmail` to your user model (or add it manually). Set `email_otp.enabled` to `false` in `config/auth-kit.php` if you only want email verification and do not want email sign-in codes.
+If `config/fortify.php` already exists, the installer will not overwrite it. Add `Features::emailVerification()` to its `features` array, then run `php artisan auth-kit:install` to add `MustVerifyEmail` and the `QueuesAuthEmails` trait to your user model (or add them manually). Set `email_otp.enabled` to `false` in `config/auth-kit.php` if you only want email verification and do not want email sign-in codes. The `QueuesAuthEmails` trait is what makes verification and password-reset emails respect `AUTH_KIT_EMAIL_QUEUE`.
 
 ## Publishing / customising
 
@@ -395,10 +446,11 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\Contracts\PasskeyUser;
 use Laravel\Fortify\PasskeyAuthenticatable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
+use LarPackage\AuthKit\Concerns\QueuesAuthEmails;
 
 class User extends Authenticatable implements PasskeyUser, MustVerifyEmail
 {
-    use Notifiable, TwoFactorAuthenticatable, PasskeyAuthenticatable;
+    use Notifiable, TwoFactorAuthenticatable, PasskeyAuthenticatable, QueuesAuthEmails;
 }
 ```
 
@@ -431,6 +483,7 @@ No npm build step is needed in the host project. The browser-side passkey code i
 - `APP_URL` is your real HTTPS origin (and matches the domain users visit; `www` vs non-`www` matters).
 - Run `php artisan migrate` and `php artisan config:cache` (then clear caches after config edits).
 - Mail is configured and deliverable — see [Email configuration](#email-configuration). Verification links and email sign-in codes depend on it.
+- If `AUTH_KIT_EMAIL_QUEUE=true`, run and monitor a queue worker (Horizon/Supervisor) for `mail-otp`, `mail-verification` and `mail-notifications`.
 - Add the `verified` middleware to your own application routes that require a confirmed email address.
 - Outbound HTTPS works if you keep the HIBP password check enabled.
 - HTTPS is enforced (passkeys will not appear over plain HTTP outside `localhost`).
@@ -438,7 +491,7 @@ No npm build step is needed in the host project. The browser-side passkey code i
 
 ## Automated tests
 
-During development a throwaway Laravel 12 app (not part of the Composer package distribution) was used to verify installation and every flow. The feature suite passes **31 tests / 266 assertions**, covering pages, registration, email verification links, password policy, email-code login (cooldown, invalid codes, max attempts, single use, hashed storage, rate limiting), login/registration/reset/passkey rate limits, password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
+During development a throwaway Laravel 12 app (not part of the Composer package distribution) was used to verify installation and every flow. The full suite passes **36 tests / 287 assertions**, covering pages, registration, email verification links, password policy, email-code login (cooldown, invalid codes, max attempts, single use, hashed storage, rate limiting), queued email delivery (verification, sign-in codes on `mail-otp`, security alerts, encrypted password-reset jobs, synchronous fallback), login/registration/reset/passkey rate limits, password reset, 2FA enable/confirm/login, TOTP replay rejection, recovery codes, passkey options/removal, cross-user passkey deletion, XSS escaping of passkey names, account guards, and session-level MFA enforcement.
 
 The passkey and authenticator-app flows were also exercised end to end in headless Chrome with a virtual authenticator before the email features were added; the email flows are covered by the feature suite above.
 

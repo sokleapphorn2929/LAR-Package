@@ -70,7 +70,13 @@ class EmailOtpService
         ], $expires);
 
         try {
-            $user->notify(new EmailLoginCode($code, (int) ceil($expires / 60)));
+            $notification = new EmailLoginCode($code, (int) ceil($expires / 60));
+
+            if (AuthKit::emailQueueEnabled()) {
+                $user->notify($notification);
+            } else {
+                $user->notifyNow($notification);
+            }
         } catch (Throwable $e) {
             Cache::forget($this->codeKey($user));
             report($e);

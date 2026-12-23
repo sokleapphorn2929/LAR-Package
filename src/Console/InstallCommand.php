@@ -155,12 +155,13 @@ class InstallCommand extends Command
         $this->components->warn($result['message']);
         $this->line('  Add the following manually to '.$model.':');
         $this->line('    use Illuminate\Contracts\Auth\MustVerifyEmail;');
+        $this->line('    use LarPackage\AuthKit\Concerns\QueuesAuthEmails;');
         $this->line('    use Laravel\Fortify\Contracts\PasskeyUser;');
         $this->line('    use Laravel\Fortify\PasskeyAuthenticatable;');
         $this->line('    use Laravel\Fortify\TwoFactorAuthenticatable;');
         $this->line('    class User extends Authenticatable implements PasskeyUser, MustVerifyEmail');
         $this->line('    {');
-        $this->line('        use TwoFactorAuthenticatable, PasskeyAuthenticatable;');
+        $this->line('        use TwoFactorAuthenticatable, PasskeyAuthenticatable, QueuesAuthEmails;');
         $this->line('    }');
     }
 

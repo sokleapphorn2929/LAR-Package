@@ -57,6 +57,11 @@ class AuthKit
         return (bool) config('auth-kit.email_otp.enabled', true);
     }
 
+    public static function emailQueueEnabled(): bool
+    {
+        return (bool) config('auth-kit.email.queue.enabled', false);
+    }
+
     public static function twoFactorEnabled(): bool
     {
         return Features::enabled(Features::twoFactorAuthentication());
