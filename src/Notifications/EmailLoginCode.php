@@ -2,11 +2,16 @@
 
 namespace LarPackage\AuthKit\Notifications;
 
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class EmailLoginCode extends Notification
+class EmailLoginCode extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
+    use Queueable;
+
     /**
      * Create a new notification instance.
      */
@@ -14,6 +19,8 @@ class EmailLoginCode extends Notification
         public string $code,
         public int $expiresMinutes,
     ) {
+        $this->connection = config('auth-kit.email.queue.connection');
+        $this->queue = config('auth-kit.email.queue.queues.email_otp', 'mail-otp');
     }
 
     /**

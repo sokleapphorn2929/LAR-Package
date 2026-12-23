@@ -117,6 +117,29 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Email queue
+    |--------------------------------------------------------------------------
+    |
+    | Set AUTH_KIT_EMAIL_QUEUE=true to send verification links, password
+    | resets and security alerts through Laravel's queue. Sign-in codes use
+    | a dedicated high-priority queue so they are not delayed by bulk mail.
+    | A queue worker must be running when this is enabled.
+    |
+    */
+    'email' => [
+        'queue' => [
+            'enabled' => env('AUTH_KIT_EMAIL_QUEUE', false),
+            'connection' => env('AUTH_KIT_EMAIL_QUEUE_CONNECTION') ?: null,
+            'queues' => [
+                'email_otp' => env('AUTH_KIT_EMAIL_QUEUE_OTP', 'mail-otp'),
+                'verification' => env('AUTH_KIT_EMAIL_QUEUE_VERIFICATION', 'mail-verification'),
+                'notifications' => env('AUTH_KIT_EMAIL_QUEUE_NOTIFICATIONS', 'mail-notifications'),
+            ],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Passkeys
     |--------------------------------------------------------------------------
     |
