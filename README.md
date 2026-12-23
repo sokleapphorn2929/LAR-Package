@@ -171,6 +171,8 @@ MAIL_FROM_NAME="${APP_NAME}"
 
 Gmail requires 2-Step Verification and an **App Password** (not your normal password). Gmail is fine for local/small tests; use a transactional provider in production.
 
+**No domain yet?** This Gmail setup needs no domain: set `MAIL_FROM_ADDRESS` to the same Gmail address. Because verification links use `APP_URL` (`http://localhost:8000`), open them on the same computer and browser where you registered — `localhost` does not exist on a phone or another machine. If Gmail App Passwords are unavailable (for example a managed Google Workspace account), use Mailtrap's sandbox SMTP or the `log` mailer for testing.
+
 ### Local development with the log mailer
 
 Keep the default:
