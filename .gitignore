@@ -5,3 +5,4 @@
 /_php/
 /_envcheck.txt
 /.phpunit.cache/
+/docs/node_modules/
