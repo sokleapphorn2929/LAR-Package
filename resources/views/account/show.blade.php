@@ -29,8 +29,8 @@
 
         @if (auth_kit()->emailOtpEnabled())
             <p class="authkit-hint">
-                Password sign-ins require a 6-digit code sent to your verified email address unless an
-                authenticator app is active. Passkey sign-ins skip that step.
+                Password sign-ins require a 6-digit code sent to your verified email address. If an
+                authenticator app is enabled, you will then enter its code as well. Passkey sign-ins skip both steps.
             </p>
         @endif
 

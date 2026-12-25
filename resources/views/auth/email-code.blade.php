@@ -13,6 +13,12 @@
 
         @include('auth-kit::partials.alerts')
 
+        @if ($requiresTwoFactor)
+            <p class="authkit-hint">
+                After this email code, you will also enter the 6-digit code from your authenticator app.
+            </p>
+        @endif
+
         <form method="POST" action="{{ route('auth-kit.email-code.verify') }}" class="authkit-form">
             @csrf
 
@@ -33,7 +39,9 @@
                 @enderror
             </div>
 
-            <button type="submit" class="authkit-btn authkit-btn--primary authkit-btn--block">Verify and sign in</button>
+            <button type="submit" class="authkit-btn authkit-btn--primary authkit-btn--block">
+                {{ $requiresTwoFactor ? 'Continue to authenticator app' : 'Verify and sign in' }}
+            </button>
         </form>
 
         <div class="authkit-passkey">

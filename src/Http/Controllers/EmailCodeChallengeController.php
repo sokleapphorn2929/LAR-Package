@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Fortify\Fortify;
+use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
 use LarPackage\AuthKit\Support\AuthKit;
 use LarPackage\AuthKit\Support\EmailOtpService;
 use RuntimeException;
@@ -41,6 +42,7 @@ class EmailCodeChallengeController extends Controller
         return view('auth-kit::auth.email-code', [
             'email' => $this->otp->emailFor($user) ?? '',
             'cooldownRemaining' => $this->otp->cooldownRemaining($user),
+            'requiresTwoFactor' => $this->requiresTwoFactor($user),
         ]);
     }
 
@@ -81,6 +83,22 @@ class EmailCodeChallengeController extends Controller
         }
 
         $request->session()->forget('auth_kit.email_otp');
+
+        if ($this->requiresTwoFactor($user)) {
+            $request->session()->forget('auth_kit.mfa_verified_at');
+            $request->session()->put([
+                'login.id' => $user->getAuthIdentifier(),
+                'login.remember' => (bool) ($challenge['remember'] ?? false),
+            ]);
+
+            TwoFactorAuthenticationChallenged::dispatch($user);
+
+            $target = route('two-factor.login');
+
+            return $request->wantsJson()
+                ? response()->json(['redirect' => $target])
+                : redirect()->to($target);
+        }
 
         $guard = Auth::guard(config('fortify.guard', 'web'));
 
@@ -162,5 +180,12 @@ class EmailCodeChallengeController extends Controller
         $model = AuthKit::userModel();
 
         return $model::find($challenge['user_id']);
+    }
+
+    protected function requiresTwoFactor(Authenticatable $user): bool
+    {
+        return AuthKit::twoFactorEnabled()
+            && method_exists($user, 'hasEnabledTwoFactorAuthentication')
+            && $user->hasEnabledTwoFactorAuthentication();
     }
 }

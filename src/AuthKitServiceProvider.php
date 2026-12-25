@@ -233,10 +233,10 @@ class AuthKitServiceProvider extends ServiceProvider
         config(['fortify.pipelines.login' => array_values(array_filter([
             config('fortify.limiters.login') ? null : EnsureLoginIsNotThrottled::class,
             config('fortify.lowercase_usernames') ? CanonicalizeUsername::class : null,
+            EmailOtpChallenge::class,
             Features::enabled(Features::twoFactorAuthentication())
                 ? RedirectsIfTwoFactorAuthenticatable::class
                 : null,
-            EmailOtpChallenge::class,
             AttemptToAuthenticate::class,
             PrepareAuthenticatedSession::class,
         ]))]);

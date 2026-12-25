@@ -34,12 +34,6 @@ class EmailOtpService
             return false;
         }
 
-        if (AuthKit::twoFactorEnabled()
-            && method_exists($user, 'hasEnabledTwoFactorAuthentication')
-            && $user->hasEnabledTwoFactorAuthentication()) {
-            return false;
-        }
-
         return method_exists($user, 'notify');
     }
 
